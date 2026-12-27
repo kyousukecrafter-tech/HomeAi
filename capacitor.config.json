@@ -1,1 +1,2 @@
-{ "appId": "com.kyousuke.homeai", "appName": "HomeAi", "webDir": "dist" }
+{ "appId": "com.kyousuke.homeai", "appName": "HomeAi", "webDir": "dist",
+  "android": { "adjustMarginsForEdgeToEdge": "force" } }

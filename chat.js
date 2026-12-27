@@ -27,7 +27,7 @@ async function api(model, body) {
   return data.candidates?.[0]?.content?.parts?.filter((p) => !p.thought) ?? [];
 }
 
-const AXES = ["nod", "tilt", "turn", "bow", "twist", "lUp", "lFront", "lElbow", "rUp", "rFront", "rElbow"];
+const AXES = ["nod", "tilt", "turn", "bow", "twist", "lUp", "lFront", "lElbow", "rUp", "rFront", "rElbow", "lWrist", "rWrist", "side", "spin", "crouch", "jump", "shift"];
 const schema = {
   type: "OBJECT",
   required: ["reply", "emotion", "motion"],
@@ -35,7 +35,7 @@ const schema = {
     reply: { type: "STRING" },
     emotion: { type: "STRING", enum: ["happy", "angry", "sad", "surprised", "shy", "normal"] },
     motion: {
-      type: "ARRAY", minItems: 3, maxItems: 8,
+      type: "ARRAY", minItems: 3, maxItems: 12,
       items: {
         type: "OBJECT", required: ["t"],
         properties: Object.fromEntries(["t", ...AXES].map((k) => [k, { type: "NUMBER" }])),
@@ -53,14 +53,37 @@ const PRESETS = {
   shy: [{ t: 0.6, turn: 30, nod: 18, rFront: 45, rElbow: 120 }, { t: 2, turn: 22, tilt: 15, rFront: 45, rElbow: 120 }],
   normal: [{ t: 0.4, nod: 18 }, { t: 0.8, nod: 0, tilt: 10 }, { t: 1.6, tilt: 12, rFront: 20, rElbow: 50 }],
 };
-function act(emotion, motion = []) {
+// 言葉で頼まれる定番の動き
+const GESTURES = [
+  [/手.?振|バイバイ/, [{ t: 0.5, rUp: 130, rElbow: 40 }, { t: 0.9, rUp: 130, rElbow: 100, rWrist: 30 }, { t: 1.3, rUp: 130, rElbow: 40, rWrist: -30 }, { t: 1.7, rUp: 130, rElbow: 100, rWrist: 30 }, { t: 2.2, rUp: 130, rElbow: 60 }]],
+  [/おじぎ|お辞儀/, [{ t: 0.9, bow: 40, nod: 20 }, { t: 2, bow: 40, nod: 20 }]],
+  [/ジャンプ|跳/, [{ t: 0.3, crouch: 22 }, { t: 0.55, jump: 18, lUp: 60, rUp: 60 }, { t: 0.85, crouch: 18 }, { t: 1.2 }]],
+  [/回っ|まわっ|ターン/, [{ t: 1.6, spin: 360, lUp: 50, rUp: 50 }, { t: 1.61, spin: 0, lUp: 50, rUp: 50 }]],
+  [/ダンス|踊/, [1, 2, 3, 4, 5, 6, 7].map((i) => ({ t: i * 0.5, shift: i % 2 ? 12 : -12, side: i % 2 ? -12 : 12, crouch: i % 2 ? 10 : 0, lUp: i % 2 ? 110 : 30, rUp: i % 2 ? 30 : 110, lElbow: 70, rElbow: 70 }))],
+  [/しゃが|座/, [{ t: 0.8, crouch: 30, bow: 12 }, { t: 2.8, crouch: 30, bow: 12 }]],
+];
+// 何もしていない時のしぐさ
+const IDLE = [
+  [{ t: 1, turn: 35, tilt: 8 }, { t: 2.5, turn: 35 }, { t: 3.8, turn: -30 }, { t: 5, turn: -30 }],
+  [{ t: 1.2, lUp: 130, rUp: 130, lElbow: 30, rElbow: 30, bow: -10, nod: -15 }, { t: 2.8, lUp: 140, rUp: 140, bow: -10 }],
+  [{ t: 1, shift: 14, side: -8, tilt: 14 }, { t: 3, shift: 14, side: -8, tilt: 14 }],
+  [{ t: 0.8, rFront: 40, rElbow: 125, tilt: 16, turn: 12 }, { t: 3, rFront: 40, rElbow: 125, tilt: 16 }],
+];
+setInterval(() => {
+  if (!window.talking && !document.hidden && !$("send").disabled)
+    window.playMotion?.(IDLE[Math.floor(Math.random() * IDLE.length)]);
+}, 18000);
+
+function act(emotion, motion = [], text = "") {
+  const gesture = GESTURES.find(([re]) => re.test(text));
+  if (gesture) return window.playMotion?.(gesture[1]), "定番の動き";
   const big = motion.some((k) => Object.entries(k).some(([n, v]) => n !== "t" && Math.abs(v) >= 15));
   window.playMotion?.(big ? motion : PRESETS[emotion] ?? PRESETS.normal);
   return big ? "AIの動き" : "基本の動き";
 }
 
 const rules = `話し方: 声で雑談している自然な話し言葉。最初に短い相づちや反応を入れ、基本は1〜2文。説明口調、箇条書き、絵文字、記号は使わない。毎回は質問しない。同じ言い回しを繰り返さない。
-motion: 言葉と感情に合う体の動きをはっきり大きめに作る。t は秒(0より大きく8以下)、他は角度(度)で省略は0。nod(うなずく+) tilt(首かしげ) turn(顔の向き) bow(おじぎ+) twist(体ひねり) lUp,rUp(腕を横に上げる0〜140) lFront,rFront(腕を前に出す0〜80) lElbow,rElbow(ひじ曲げ0〜130)。`;
+motion: 言葉と感情に合う体の動きをはっきり大きめに作る。t は秒(0より大きく8以下)、他は角度(度)で省略は0。nod(うなずく+) tilt(首かしげ) turn(顔の向き) bow(おじぎ+) twist(体ひねり) lUp,rUp(腕を横に上げる0〜140) lFront,rFront(腕を前に出す0〜80) lElbow,rElbow(ひじ曲げ0〜130) lWrist,rWrist(手首-50〜50) side(上体を横に傾ける) spin(全身の回転、1回転は360) crouch(しゃがむ0〜30) jump(跳ぶ0〜20) shift(左右に移動-20〜20)。`;
 
 async function send() {
   const text = $("text").value.trim();
@@ -87,7 +110,7 @@ async function send() {
     window.emotion = out.emotion;
     clearTimeout(window.faceTimer);
     window.faceTimer = setTimeout(() => (window.emotion = undefined), 8000);
-    $("msg").textContent = act(out.emotion, out.motion); // どちらの動きか表示
+    $("msg").textContent = act(out.emotion, out.motion, text); // どちらの動きか表示
     $("say").textContent = out.reply;
   } catch (err) {
     $("say").textContent = "エラー: " + err.message;

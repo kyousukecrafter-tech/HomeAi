@@ -36,7 +36,7 @@ const ready = GetMmdWasmInstance(new MmdWasmInstanceTypeSPR()).then((wasm) => {
   runtime.register(scene);
 });
 
-let model, container, arms = [];
+let model, container, arms = [], bases = [];
 
 // 選んだZIPを端末内(IndexedDB)に記憶
 const open = () => new Promise((ok, ng) => {
@@ -93,6 +93,7 @@ async function load(zip) {
     container.addAllToScene();
     model = runtime.createMmdModel(container.meshes[0]);
     arms = measureArms();
+    bases = ["全ての親", "センター"].map((n) => bone(n)?.position.clone());
     msg.textContent = "";
     return true;
   } catch (err) {
@@ -129,6 +130,8 @@ const weights = {};
 const RANGE = {
   nod: [-25, 35], tilt: [-25, 25], turn: [-45, 45], bow: [-10, 40], twist: [-30, 30],
   lUp: [0, 140], lFront: [-20, 80], lElbow: [0, 130], rUp: [0, 140], rFront: [-20, 80], rElbow: [0, 130],
+  lWrist: [-50, 50], rWrist: [-50, 50], side: [-20, 20], spin: [-360, 360],
+  crouch: [0, 30], jump: [0, 20], shift: [-20, 20],
 };
 let motion = null;
 window.playMotion = (list) => {
@@ -176,10 +179,20 @@ scene.onBeforeAnimationsObservable.add(() => {
     const lower = Quaternion.RotationAxis(Vector3.Forward(), -sign * (angle - p(k + "Up") - breath * 0.015));
     arm.rotationQuaternion = Quaternion.RotationAxis(Vector3.Right(), p(k + "Front")).multiply(lower);
     elbow.rotationQuaternion = Quaternion.RotationAxis(axis, p(k + "Elbow"));
+    const wrist = bone(side + "手首");
+    if (wrist) wrist.rotationQuaternion = Quaternion.RotationAxis(Vector3.Forward(), -sign * p(k + "Wrist"));
   }
   const chest = bone("上半身"), head = bone("頭");
+  const root = bone("全ての親"), center = bone("センター");
+  const unit = (name) => p(name) * 5.73; // 度の値を移動量(値÷10)に戻す
+  if (root && bases[0]) {
+    root.position = bases[0].add(new Vector3(0, unit("jump"), 0));
+    root.rotationQuaternion = Quaternion.RotationAxis(Vector3.Up(), p("spin"));
+  }
+  // センターだけ下げると足IKでひざが曲がる
+  if (center && bases[1]) center.position = bases[1].add(new Vector3(unit("shift"), -unit("crouch"), 0));
   if (chest) chest.rotationQuaternion = Quaternion.RotationYawPitchRoll(
-    slow * 0.04 - p("twist"), breath * 0.018 - p("bow"), sway * 0.025);
+    slow * 0.04 - p("twist"), breath * 0.018 - p("bow"), sway * 0.025 - p("side"));
   if (head) head.rotationQuaternion = Quaternion.RotationYawPitchRoll(
     -slow * 0.05 - p("turn"), -breath * 0.012 - p("nod"), -sway * 0.04 - p("tilt"));
 }, undefined, true);
