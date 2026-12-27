@@ -32,7 +32,7 @@ public class VoicevoxPlugin extends Plugin {
         Synthesizer s = Synthesizer.builder(Onnxruntime.loadOnce().perform(),
                 new OpenJtalk(new File(dir, "dict").getAbsolutePath())).build();
         try (VoiceModelFile model = new VoiceModelFile(new File(dir, "18.vvm").getAbsolutePath())) {
-            s.loadVoiceModel(model);
+            s.loadVoiceModel(model).perform();
         }
         synth = s;
     }
