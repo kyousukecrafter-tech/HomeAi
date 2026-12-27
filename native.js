@@ -1,8 +1,9 @@
 // APK内のWebViewには読み上げ機能が無いので、Androidの読み上げにつなぐ
-import { Capacitor } from "@capacitor/core";
+import { Capacitor, registerPlugin } from "@capacitor/core";
 import { TextToSpeech } from "@capacitor-community/text-to-speech";
 
 if (Capacitor.isNativePlatform()) {
+  window.voicevox = registerPlugin("Voicevox");
   window.SpeechSynthesisUtterance = class {
     constructor(text) { this.text = text; }
   };

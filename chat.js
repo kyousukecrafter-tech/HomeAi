@@ -138,32 +138,45 @@ function stopVoice() {
   if (source) source.onended = null, source.stop(), (source = null);
   window.talking = false;
 }
+async function play(bytes) {
+  unlock();
+  let buffer;
+  if (String.fromCharCode(...bytes.slice(0, 4)) === "RIFF") buffer = await audio.decodeAudioData(bytes.buffer);
+  else {
+    const pcm = new Int16Array(bytes.buffer, 0, bytes.length >> 1);
+    buffer = audio.createBuffer(1, pcm.length, 24000);
+    buffer.getChannelData(0).set(Float32Array.from(pcm, (v) => v / 32768));
+  }
+  source = audio.createBufferSource();
+  source.buffer = buffer;
+  source.connect(audio.destination);
+  source.onended = () => (window.talking = false);
+  window.talking = true;
+  source.start();
+}
 const STYLES = { happy: "嬉しそうに弾んで", angry: "少し怒って", sad: "しんみりと", surprised: "驚いて", shy: "照れながら", normal: "自然に" };
 
 async function speak(text, emotion = "normal") {
   stopVoice();
-  const voice = load("voice2", "端末の声");
-  if (voice !== "端末の声" && load("config", {}).key && Date.now() > ttsBlocked) {
+  const voice = load("voice2", window.voicevox ? "中部つるぎ" : "端末の声");
+  if (voice === "中部つるぎ" && window.voicevox) {
+    try {
+      const style = { angry: 95, shy: 97, sad: 97 }[emotion] ?? 94;
+      const { wav } = await window.voicevox.tts({ text, style });
+      await play(Uint8Array.from(atob(wav), (x) => x.charCodeAt(0)));
+      return;
+    } catch (err) {
+      $("msg").textContent = "VOICEVOXエラー: " + String(err.message ?? err).slice(0, 150);
+    }
+  }
+  if (!["端末の声", "中部つるぎ"].includes(voice) && load("config", {}).key && Date.now() > ttsBlocked) {
     try {
       const parts = await api(TTS_MODEL, {
         contents: [{ role: "user", parts: [{ text, speechMetadata: { style: `友達との会話のように抑揚をつけて、${STYLES[emotion]}` } }] }],
         generationConfig: { responseModalities: ["AUDIO"], speechConfig: { voiceConfig: { prebuiltVoiceConfig: { voiceName: voice } } } },
       });
       const bytes = Uint8Array.from(atob(parts.find((p) => p.inlineData).inlineData.data), (x) => x.charCodeAt(0));
-      unlock();
-      let buffer;
-      if (String.fromCharCode(...bytes.slice(0, 4)) === "RIFF") buffer = await audio.decodeAudioData(bytes.buffer);
-      else {
-        const pcm = new Int16Array(bytes.buffer, 0, bytes.length >> 1);
-        buffer = audio.createBuffer(1, pcm.length, 24000);
-        buffer.getChannelData(0).set(Float32Array.from(pcm, (v) => v / 32768));
-      }
-      source = audio.createBufferSource();
-      source.buffer = buffer;
-      source.connect(audio.destination);
-      source.onended = () => (window.talking = false);
-      window.talking = true;
-      source.start();
+      await play(bytes);
       return;
     } catch (err) {
       if (err.message.startsWith("429")) ttsBlocked = Date.now() + 10 * 60 * 1000; // 制限中は10分間呼ばない
@@ -187,10 +200,11 @@ const panel = document.createElement("details");
 panel.style.cssText = "position:fixed;top:8px;left:8px;padding:8px 12px;border:1px solid #666;border-radius:12px;background:#000c;font-size:14px";
 panel.innerHTML = "<summary>声</summary>";
 const select = document.createElement("select");
-for (const v of ["Kore", "Puck", "Zephyr", "Leda", "Aoede", "Charon", "端末の声"]) select.add(new Option(v));
-select.value = load("voice2", "端末の声");
+for (const v of ["Kore", "Puck", "Zephyr", "Leda", "Aoede", "Charon", "端末の声", ...(window.voicevox ? ["中部つるぎ"] : [])]) select.add(new Option(v));
+select.value = load("voice2", window.voicevox ? "中部つるぎ" : "端末の声");
 select.onchange = () => (save("voice2", select.value), unlock(), speak("これくらいでどうかな？"));
 panel.append(select);
+if (window.voicevox) panel.append(" VOICEVOX:中部つるぎ");
 for (const [key, label, def] of [["pitch", "端末の高さ", 1.2], ["rate", "端末の速さ", 1.05]]) {
   const row = document.createElement("label");
   row.style.cssText = "display:block;border:0;padding:6px 0";
