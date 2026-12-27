@@ -44,6 +44,21 @@ const schema = {
   },
 };
 
+// AIの動きが無い・小さい時に使う、感情ごとの基本の動き
+const PRESETS = {
+  happy: [{ t: 0.4, tilt: 18, lElbow: 60, rElbow: 60, lFront: 25, rFront: 25 }, { t: 1, nod: 18, tilt: -10 }, { t: 1.8, tilt: 12 }],
+  angry: [{ t: 0.4, bow: 12, turn: 25, lElbow: 90, rElbow: 90, lUp: 25, rUp: 25 }, { t: 1.4, turn: 30, nod: -12, lElbow: 90, rElbow: 90, lUp: 25, rUp: 25 }],
+  sad: [{ t: 0.8, nod: 28, bow: 15, tilt: 10 }, { t: 2.2, nod: 22, bow: 10, turn: 15 }],
+  surprised: [{ t: 0.25, nod: -18, bow: -10, lUp: 45, rUp: 45, lElbow: 70, rElbow: 70 }, { t: 1.4, nod: -8, lUp: 30, rUp: 30, lElbow: 50, rElbow: 50 }],
+  shy: [{ t: 0.6, turn: 30, nod: 18, rFront: 45, rElbow: 120 }, { t: 2, turn: 22, tilt: 15, rFront: 45, rElbow: 120 }],
+  normal: [{ t: 0.4, nod: 18 }, { t: 0.8, nod: 0, tilt: 10 }, { t: 1.6, tilt: 12, rFront: 20, rElbow: 50 }],
+};
+function act(emotion, motion = []) {
+  const big = motion.some((k) => Object.entries(k).some(([n, v]) => n !== "t" && Math.abs(v) >= 15));
+  window.playMotion?.(big ? motion : PRESETS[emotion] ?? PRESETS.normal);
+  return big ? "AIの動き" : "基本の動き";
+}
+
 const rules = `話し方: 声で雑談している自然な話し言葉。最初に短い相づちや反応を入れ、基本は1〜2文。説明口調、箇条書き、絵文字、記号は使わない。毎回は質問しない。同じ言い回しを繰り返さない。
 motion: 言葉と感情に合う体の動きをはっきり大きめに作る。t は秒(0より大きく8以下)、他は角度(度)で省略は0。nod(うなずく+) tilt(首かしげ) turn(顔の向き) bow(おじぎ+) twist(体ひねり) lUp,rUp(腕を横に上げる0〜140) lFront,rFront(腕を前に出す0〜80) lElbow,rElbow(ひじ曲げ0〜130)。`;
 
@@ -72,7 +87,7 @@ async function send() {
     window.emotion = out.emotion;
     clearTimeout(window.faceTimer);
     window.faceTimer = setTimeout(() => (window.emotion = undefined), 8000);
-    window.playMotion?.(out.motion ?? []);
+    $("msg").textContent = act(out.emotion, out.motion); // どちらの動きか表示
     $("say").textContent = out.reply;
   } catch (err) {
     $("say").textContent = "エラー: " + err.message;
@@ -90,7 +105,7 @@ $("clear").onclick = () => {
 };
 
 // ---- 声 ----
-let audio, source;
+let audio, source, ttsBlocked = 0;
 function unlock() {
   audio ??= new AudioContext();
   audio.resume();
@@ -104,8 +119,8 @@ const STYLES = { happy: "嬉しそうに弾んで", angry: "少し怒って", sa
 
 async function speak(text, emotion = "normal") {
   stopVoice();
-  const voice = load("voice", "Kore");
-  if (voice !== "端末の声" && load("config", {}).key) {
+  const voice = load("voice2", "端末の声");
+  if (voice !== "端末の声" && load("config", {}).key && Date.now() > ttsBlocked) {
     try {
       const parts = await api(TTS_MODEL, {
         contents: [{ role: "user", parts: [{ text, speechMetadata: { style: `友達との会話のように抑揚をつけて、${STYLES[emotion]}` } }] }],
@@ -128,6 +143,7 @@ async function speak(text, emotion = "normal") {
       source.start();
       return;
     } catch (err) {
+      if (err.message.startsWith("429")) ttsBlocked = Date.now() + 10 * 60 * 1000; // 制限中は10分間呼ばない
       $("msg").textContent = "端末の声で代用中: " + err.message.slice(0, 80);
     }
   }
@@ -149,8 +165,8 @@ panel.style.cssText = "position:fixed;top:8px;left:8px;padding:8px 12px;border:1
 panel.innerHTML = "<summary>声</summary>";
 const select = document.createElement("select");
 for (const v of ["Kore", "Puck", "Zephyr", "Leda", "Aoede", "Charon", "端末の声"]) select.add(new Option(v));
-select.value = load("voice", "Kore");
-select.onchange = () => (save("voice", select.value), unlock(), speak("これくらいでどうかな？"));
+select.value = load("voice2", "端末の声");
+select.onchange = () => (save("voice2", select.value), unlock(), speak("これくらいでどうかな？"));
 panel.append(select);
 for (const [key, label, def] of [["pitch", "端末の高さ", 1.2], ["rate", "端末の速さ", 1.05]]) {
   const row = document.createElement("label");
@@ -197,4 +213,5 @@ $("c").addEventListener("pointerdown", () => {
   unlock();
   $("say").textContent = `${hello}、${load("config", {}).call ?? "ご主人"}`;
   speak($("say").textContent);
+  act("happy");
 }, { once: true });
