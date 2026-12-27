@@ -1,9 +1,9 @@
-const MODEL = "gemini-3.5-flash-lite"; // 使えなくなったらここを変える
+const MODEL = "gemini-3.5-flash-lite";
+const TTS_MODEL = "gemini-3.8-flash-lite-tts";
 const $ = (id) => document.getElementById(id);
 const load = (k, d) => JSON.parse(localStorage.getItem(k)) ?? d;
 const save = (k, v) => localStorage.setItem(k, JSON.stringify(v));
-
-let history = load("history", []);
+let history = load("history2", []);
 
 function settings() {
   const c = load("config", { key: "", name: "アシスタント", call: "ご主人", style: "明るくて親しみやすい、タメ口" });
@@ -13,102 +13,164 @@ function settings() {
     c[k] = v.trim();
   }
   save("config", c);
-  $("say").textContent = "設定したよ。話しかけてね";
 }
 $("set").onclick = settings;
+
+async function api(model, body) {
+  const res = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json", "x-goog-api-key": load("config", {}).key },
+    body: JSON.stringify(body),
+  });
+  const data = await res.json();
+  if (!res.ok) throw new Error(`${res.status} ${data.error?.message ?? ""}`);
+  return data.candidates?.[0]?.content?.parts?.filter((p) => !p.thought) ?? [];
+}
+
+const AXES = ["nod", "tilt", "turn", "bow", "twist", "lUp", "lFront", "lElbow", "rUp", "rFront", "rElbow"];
+const schema = {
+  type: "OBJECT",
+  required: ["reply", "emotion", "motion"],
+  properties: {
+    reply: { type: "STRING" },
+    emotion: { type: "STRING", enum: ["happy", "angry", "sad", "surprised", "shy", "normal"] },
+    motion: {
+      type: "ARRAY", minItems: 3, maxItems: 8,
+      items: {
+        type: "OBJECT", required: ["t"],
+        properties: Object.fromEntries(["t", ...AXES].map((k) => [k, { type: "NUMBER" }])),
+      },
+    },
+  },
+};
+
+const rules = `話し方: 声で雑談している自然な話し言葉。最初に短い相づちや反応を入れ、基本は1〜2文。説明口調、箇条書き、絵文字、記号は使わない。毎回は質問しない。同じ言い回しを繰り返さない。
+motion: 言葉と感情に合う体の動きをはっきり大きめに作る。t は秒(0より大きく8以下)、他は角度(度)で省略は0。nod(うなずく+) tilt(首かしげ) turn(顔の向き) bow(おじぎ+) twist(体ひねり) lUp,rUp(腕を横に上げる0〜140) lFront,rFront(腕を前に出す0〜80) lElbow,rElbow(ひじ曲げ0〜130)。`;
 
 async function send() {
   const text = $("text").value.trim();
   const c = load("config", null);
   if (!c?.key) return settings();
   if (!text || $("send").disabled) return;
+  unlock();
   $("send").disabled = true;
-  $("say").textContent = "考え中…";
-  // 変換を確定させてから、すぐ入力欄を空にする
+  $("say").textContent = "…";
   $("text").blur();
   $("text").value = "";
   const contents = [...history, { role: "user", parts: [{ text }] }];
-  const system = `あなたは「${c.name}」。ユーザーを「${c.call}」と呼ぶ。性格と口調: ${c.style}。日本語で、短く2〜3文で話す。返事の先頭に、今の感情を [happy] [angry] [sad] [surprised] [shy] [normal] のどれか1つで必ず付ける。返事の最後には、言葉と感情に合う体の動きを自分で考えて <motion>JSON配列</motion> で必ず付ける。各要素は {"t":秒(0より大きく8以下), 項目:角度(度)}。省いた項目は0(自然な立ち姿)。項目: nod(うなずく+) tilt(首かしげ) turn(顔の向き) bow(おじぎ+) twist(体ひねり) lUp,rUp(腕を横に上げる0〜140) lFront,rFront(腕を前に出す0〜80) lElbow,rElbow(ひじ曲げ0〜130)。要素は3〜8個で、毎回違う自然な動きにする。`+`現在の日時: ${new Date().toLocaleString("ja-JP")}`;
+  const system = `あなたは「${c.name}」。ユーザーを「${c.call}」と呼ぶ。性格と口調: ${c.style}。現在の日時: ${new Date().toLocaleString("ja-JP")}\n${rules}`;
   try {
-    const res = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/${MODEL}:generateContent`, {
-      method: "POST",
-      headers: { "Content-Type": "application/json", "x-goog-api-key": c.key },
-      body: JSON.stringify({ systemInstruction: { parts: [{ text: system }] }, contents }),
+    const parts = await api(MODEL, {
+      systemInstruction: { parts: [{ text: system }] },
+      contents,
+      generationConfig: { responseMimeType: "application/json", responseSchema: schema },
     });
-    const data = await res.json();
-    if (!res.ok) throw new Error(`${res.status} ${data.error?.message ?? ""}`);
-    const reply = data.candidates?.[0]?.content?.parts?.filter((p) => !p.thought).map((p) => p.text ?? "").join("");
-    if (!reply) throw new Error("返事が空だったよ");
-    try {
-      const json = reply.match(/<motion>([\s\S]*?)<\/motion>/)?.[1];
-      if (json) window.playMotion(JSON.parse(json.replace(/```(json)?/g, "")));
-    } catch {} // 動きが壊れていても会話は続ける
-    const said = reply.replace(/<motion>[\s\S]*?(<\/motion>|$)/g, "").replace(/\[(happy|angry|sad|surprised|shy|normal)\]/g, "").trim();
-    window.emotion = reply.match(/\[(happy|angry|sad|surprised|shy)\]/)?.[1];
+    const out = JSON.parse(parts.map((p) => p.text ?? "").join(""));
+    history = [...contents, { role: "model", parts: [{ text: out.reply }] }].slice(-20);
+    save("history2", history);
+    await speak(out.reply, out.emotion); // 声の準備ができてから表情と動きを始める
+    window.emotion = out.emotion;
     clearTimeout(window.faceTimer);
     window.faceTimer = setTimeout(() => (window.emotion = undefined), 8000);
-    $("say").textContent = said;
-    speak(said);
-    history = [...contents, { role: "model", parts: [{ text: reply }] }].slice(-20);
-    save("history", history);
+    window.playMotion?.(out.motion ?? []);
+    $("say").textContent = out.reply;
   } catch (err) {
     $("say").textContent = "エラー: " + err.message;
-    if (!$("text").value) $("text").value = text; // 打ち直さなくていいように戻す
+    if (!$("text").value) $("text").value = text;
   } finally {
     $("send").disabled = false;
   }
 }
 $("send").onclick = send;
 $("text").onkeydown = (e) => e.key === "Enter" && !e.isComposing && send();
-
-// 読み上げ(話している間だけ main.js が口を動かす)
-function speak(text) {
-  speechSynthesis.cancel();
-  const u = new SpeechSynthesisUtterance(text);
-  u.lang = "ja-JP";
-  u.pitch = load("pitch", 1.2);
-  u.rate = load("rate", 1.05);
-  u.onstart = () => (window.talking = true);
-  u.onend = u.onerror = () => (window.talking = false);
-  speechSynthesis.speak(u);
-}
-
-// 開いて最初に画面をタッチしたら挨拶
-$("c").addEventListener("pointerdown", () => {
-  const h = new Date().getHours();
-  const hello = h >= 5 && h < 11 ? "おはよう" : h >= 11 && h < 18 ? "こんにちは" : "こんばんは";
-  const text = `${hello}、${load("config", {}).call ?? "ご主人"}`;
-  $("say").textContent = text;
-  speak(text);
-}, { once: true });
-
-// ×ボタン: 変換中の文字ごと消す
 $("clear").onclick = () => {
   $("text").blur();
   $("text").value = "";
   setTimeout(() => $("text").focus(), 50);
 };
 
-// 声の高さ・速さのバー
+// ---- 声 ----
+let audio, source;
+function unlock() {
+  audio ??= new AudioContext();
+  audio.resume();
+}
+function stopVoice() {
+  speechSynthesis.cancel();
+  if (source) source.onended = null, source.stop(), (source = null);
+  window.talking = false;
+}
+const STYLES = { happy: "嬉しそうに弾んで", angry: "少し怒って", sad: "しんみりと", surprised: "驚いて", shy: "照れながら", normal: "自然に" };
+
+async function speak(text, emotion = "normal") {
+  stopVoice();
+  const voice = load("voice", "Kore");
+  if (voice !== "端末の声" && load("config", {}).key) {
+    try {
+      const parts = await api(TTS_MODEL, {
+        contents: [{ role: "user", parts: [{ text, speechMetadata: { style: `友達との会話のように抑揚をつけて、${STYLES[emotion]}` } }] }],
+        generationConfig: { responseModalities: ["AUDIO"], speechConfig: { voiceConfig: { prebuiltVoiceConfig: { voiceName: voice } } } },
+      });
+      const bytes = Uint8Array.from(atob(parts.find((p) => p.inlineData).inlineData.data), (x) => x.charCodeAt(0));
+      unlock();
+      let buffer;
+      if (String.fromCharCode(...bytes.slice(0, 4)) === "RIFF") buffer = await audio.decodeAudioData(bytes.buffer);
+      else {
+        const pcm = new Int16Array(bytes.buffer, 0, bytes.length >> 1);
+        buffer = audio.createBuffer(1, pcm.length, 24000);
+        buffer.getChannelData(0).set(Float32Array.from(pcm, (v) => v / 32768));
+      }
+      source = audio.createBufferSource();
+      source.buffer = buffer;
+      source.connect(audio.destination);
+      source.onended = () => (window.talking = false);
+      window.talking = true;
+      source.start();
+      return;
+    } catch (err) {
+      $("msg").textContent = "端末の声で代用中: " + err.message.slice(0, 80);
+    }
+  }
+  // 端末の声: 文ごとに区切って抑揚をつける
+  const pitch = load("pitch", 1.2) + ({ happy: 0.15, surprised: 0.25, sad: -0.2, angry: -0.1 }[emotion] ?? 0);
+  text.match(/[^。！？!?…]+[。！？!?…]*/g)?.forEach((s, i) => {
+    const u = new SpeechSynthesisUtterance(s);
+    u.lang = "ja-JP";
+    u.pitch = pitch + (/[？?]/.test(s) ? 0.1 : i % 2 ? -0.05 : 0);
+    u.rate = load("rate", 1.05);
+    u.onstart = () => (window.talking = true);
+    u.onend = u.onerror = () => (window.talking = false);
+    speechSynthesis.speak(u);
+  });
+}
+
 const panel = document.createElement("details");
 panel.style.cssText = "position:fixed;top:8px;left:8px;padding:8px 12px;border:1px solid #666;border-radius:12px;background:#000c;font-size:14px";
 panel.innerHTML = "<summary>声</summary>";
-for (const [key, label, def] of [["pitch", "高さ", 1.2], ["rate", "速さ", 1.05]]) {
+const select = document.createElement("select");
+for (const v of ["Kore", "Puck", "Zephyr", "Leda", "Aoede", "Charon", "端末の声"]) select.add(new Option(v));
+select.value = load("voice", "Kore");
+select.onchange = () => (save("voice", select.value), unlock(), speak("これくらいでどうかな？"));
+panel.append(select);
+for (const [key, label, def] of [["pitch", "端末の高さ", 1.2], ["rate", "端末の速さ", 1.05]]) {
   const row = document.createElement("label");
   row.style.cssText = "display:block;border:0;padding:6px 0";
-  row.textContent = label + " ";
   const bar = Object.assign(document.createElement("input"), { type: "range", min: 0.5, max: 2, step: 0.05 });
   bar.value = load(key, def);
-  bar.onchange = () => {
-    save(key, Number(bar.value));
-    speak("これくらいでどうかな？");
-  };
-  row.append(bar);
+  bar.onchange = () => save(key, Number(bar.value));
+  row.append(label + " ", bar);
   panel.append(row);
 }
+// AIを使わずに動きだけ確認するボタン
+const test = Object.assign(document.createElement("button"), { textContent: "動きテスト" });
+test.onclick = () => window.playMotion?.([
+  { t: 0.6, rUp: 130, rElbow: 40, tilt: 15 }, { t: 1.1, rUp: 130, rElbow: 100 },
+  { t: 1.6, rUp: 130, rElbow: 40 }, { t: 2.1, rUp: 130, rElbow: 100, nod: 20 }, { t: 3, bow: 30 },
+]);
+panel.append(test);
 document.body.append(panel);
 
-// 音声認識(対応ブラウザだけマイクボタンを出す)
+// ---- 音声認識 ----
 const Recognition = window.SpeechRecognition || window.webkitSpeechRecognition;
 if (Recognition) {
   const mic = Object.assign(document.createElement("button"), { textContent: "🎤" });
@@ -118,20 +180,21 @@ if (Recognition) {
   let listening = false;
   mic.onclick = () => {
     if (listening) return rec.stop();
-    speechSynthesis.cancel();
+    unlock();
+    stopVoice();
     rec.start();
   };
-  rec.onstart = () => {
-    listening = true;
-    mic.textContent = "●";
-  };
-  rec.onend = () => {
-    listening = false;
-    mic.textContent = "🎤";
-  };
-  rec.onresult = (e) => {
-    $("text").value = e.results[0][0].transcript;
-    send();
-  };
+  rec.onstart = () => ((listening = true), (mic.textContent = "●"));
+  rec.onend = () => ((listening = false), (mic.textContent = "🎤"));
+  rec.onresult = (e) => ($("text").value = e.results[0][0].transcript, send());
   rec.onerror = (e) => ($("say").textContent = "マイクのエラー: " + e.error);
 }
+
+// 開いて最初にモデルをタッチしたら挨拶
+$("c").addEventListener("pointerdown", () => {
+  const h = new Date().getHours();
+  const hello = h >= 5 && h < 11 ? "おはよう" : h >= 11 && h < 18 ? "こんにちは" : "こんばんは";
+  unlock();
+  $("say").textContent = `${hello}、${load("config", {}).call ?? "ご主人"}`;
+  speak($("say").textContent);
+}, { once: true });
