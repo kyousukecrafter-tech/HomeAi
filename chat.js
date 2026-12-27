@@ -62,8 +62,8 @@ function speak(text) {
   speechSynthesis.cancel();
   const u = new SpeechSynthesisUtterance(text);
   u.lang = "ja-JP";
-  u.pitch = 1.2; // 声の高さ(0〜2)
-  u.rate = 1.05; // 速さ
+  u.pitch = load("pitch", 1.2);
+  u.rate = load("rate", 1.05);
   u.onstart = () => (window.talking = true);
   u.onend = u.onerror = () => (window.talking = false);
   speechSynthesis.speak(u);
@@ -84,3 +84,50 @@ $("clear").onclick = () => {
   $("text").value = "";
   setTimeout(() => $("text").focus(), 50);
 };
+
+// 声の高さ・速さのバー
+const panel = document.createElement("details");
+panel.style.cssText = "position:fixed;top:8px;left:8px;padding:8px 12px;border:1px solid #666;border-radius:12px;background:#000c;font-size:14px";
+panel.innerHTML = "<summary>声</summary>";
+for (const [key, label, def] of [["pitch", "高さ", 1.2], ["rate", "速さ", 1.05]]) {
+  const row = document.createElement("label");
+  row.style.cssText = "display:block;border:0;padding:6px 0";
+  row.textContent = label + " ";
+  const bar = Object.assign(document.createElement("input"), { type: "range", min: 0.5, max: 2, step: 0.05 });
+  bar.value = load(key, def);
+  bar.onchange = () => {
+    save(key, Number(bar.value));
+    speak("これくらいでどうかな？");
+  };
+  row.append(bar);
+  panel.append(row);
+}
+document.body.append(panel);
+
+// 音声認識(対応ブラウザだけマイクボタンを出す)
+const Recognition = window.SpeechRecognition || window.webkitSpeechRecognition;
+if (Recognition) {
+  const mic = Object.assign(document.createElement("button"), { textContent: "🎤" });
+  $("bar").prepend(mic);
+  const rec = new Recognition();
+  rec.lang = "ja-JP";
+  let listening = false;
+  mic.onclick = () => {
+    if (listening) return rec.stop();
+    speechSynthesis.cancel();
+    rec.start();
+  };
+  rec.onstart = () => {
+    listening = true;
+    mic.textContent = "●";
+  };
+  rec.onend = () => {
+    listening = false;
+    mic.textContent = "🎤";
+  };
+  rec.onresult = (e) => {
+    $("text").value = e.results[0][0].transcript;
+    send();
+  };
+  rec.onerror = (e) => ($("say").textContent = "マイクのエラー: " + e.error);
+}
