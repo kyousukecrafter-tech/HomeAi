@@ -28,7 +28,7 @@ async function send() {
   $("text").blur();
   $("text").value = "";
   const contents = [...history, { role: "user", parts: [{ text }] }];
-  const system = `あなたは「${c.name}」。ユーザーを「${c.call}」と呼ぶ。性格と口調: ${c.style}。日本語で、短く2〜3文で話す。現在の日時: ${new Date().toLocaleString("ja-JP")}`;
+  const system = `あなたは「${c.name}」。ユーザーを「${c.call}」と呼ぶ。性格と口調: ${c.style}。日本語で、短く2〜3文で話す。返事の先頭に、今の感情を [happy] [angry] [sad] [surprised] [shy] [normal] のどれか1つで必ず付ける。現在の日時: ${new Date().toLocaleString("ja-JP")}`;
   try {
     const res = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/${MODEL}:generateContent`, {
       method: "POST",
@@ -39,8 +39,12 @@ async function send() {
     if (!res.ok) throw new Error(`${res.status} ${data.error?.message ?? ""}`);
     const reply = data.candidates?.[0]?.content?.parts?.filter((p) => !p.thought).map((p) => p.text ?? "").join("");
     if (!reply) throw new Error("返事が空だったよ");
-    $("say").textContent = reply;
-    speak(reply);
+    const said = reply.replace(/\[(happy|angry|sad|surprised|shy|normal)\]/g, "").trim();
+    window.emotion = reply.match(/\[(happy|angry|sad|surprised|shy)\]/)?.[1];
+    clearTimeout(window.faceTimer);
+    window.faceTimer = setTimeout(() => (window.emotion = undefined), 8000);
+    $("say").textContent = said;
+    speak(said);
     history = [...contents, { role: "model", parts: [{ text: reply }] }].slice(-20);
     save("history", history);
   } catch (err) {

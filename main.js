@@ -20,10 +20,12 @@ const canvas = document.getElementById("c"), msg = document.getElementById("msg"
 const engine = new Engine(canvas, true);
 const scene = new Scene(engine);
 scene.clearColor = new Color4(0, 0, 0, 1);
-scene.ambientColor = new Color3(0.5, 0.5, 0.5);
+scene.ambientColor = new Color3(0.75, 0.75, 0.75);
 const camera = new ArcRotateCamera("cam", -Math.PI / 2, Math.PI / 2, 30, new Vector3(0, 12, 0), scene);
 camera.attachControl(canvas, true);
-new HemisphericLight("light", new Vector3(0, 1, -1), scene).intensity = 0.7;
+const light = new HemisphericLight("light", new Vector3(0, 1, -1), scene);
+light.intensity = 1.0; // 明るさはここで調整
+light.groundColor = new Color3(0.6, 0.6, 0.6);
 // 髪や服の揺れ(物理演算)を準備してから MMD ランタイムを作る
 let runtime;
 const ready = GetMmdWasmInstance(new MmdWasmInstanceTypeSPR()).then((wasm) => {
@@ -110,20 +112,37 @@ document.getElementById("f").onchange = async (e) => {
 };
 db("readonly", (s) => s.get("zip")).then((zip) => zip && load(zip)).catch(() => {});
 
-// まばたき・立ち姿・呼吸
+// 感情ごとの表情(モデルにないモーフは無視される)
+const FACES = {
+  happy: { "にこり": 0.8, "にやり": 0.6 },
+  angry: { "怒り": 1, "∧": 0.4 },
+  sad: { "困る": 1, "下": 0.3 },
+  surprised: { "上": 1, "びっくり": 0.6 },
+  shy: { "困る": 0.5, "照れ": 1 },
+};
+const MORPHS = [...new Set(Object.values(FACES).flatMap(Object.keys))];
+const weights = {};
+
+// まばたき・立ち姿・呼吸・表情
 scene.onBeforeAnimationsObservable.add(() => {
   if (!model) return;
   const now = performance.now();
   const t = now % 4000;
   model.morph.setMorphWeight("まばたき", t < 200 ? Math.sin((t / 200) * Math.PI) : 0);
   model.morph.setMorphWeight("あ", window.talking ? Math.abs(Math.sin(now / 110)) * 0.6 : 0);
+  for (const name of MORPHS) {
+    const goal = FACES[window.emotion]?.[name] ?? 0;
+    weights[name] = (weights[name] ?? 0) + (goal - (weights[name] ?? 0)) * 0.15;
+    model.morph.setMorphWeight(name, weights[name]);
+  }
+  const sway = Math.sin(now / 1700), slow = Math.sin(now / 2900);
   const breath = Math.sin((now / 4000) * Math.PI * 2);
   for (const { arm, sign, angle } of arms) {
     arm.rotationQuaternion = Quaternion.RotationAxis(Vector3.Forward(), -sign * (angle - breath * 0.015));
   }
   const chest = bone("上半身"), head = bone("頭");
-  if (chest) chest.rotationQuaternion = Quaternion.RotationAxis(Vector3.Right(), breath * 0.018);
-  if (head) head.rotationQuaternion = Quaternion.RotationAxis(Vector3.Right(), -breath * 0.012);
+  if (chest) chest.rotationQuaternion = Quaternion.RotationYawPitchRoll(slow * 0.04, breath * 0.018, sway * 0.025);
+  if (head) head.rotationQuaternion = Quaternion.RotationYawPitchRoll(-slow * 0.05, -breath * 0.012, -sway * 0.04);
 }, undefined, true);
 // 30fps制限・画面OFF中は描画しない
 engine.maxFPS = 30;
