@@ -110,7 +110,7 @@ async function send() {
     window.emotion = out.emotion;
     clearTimeout(window.faceTimer);
     window.faceTimer = setTimeout(() => (window.emotion = undefined), 8000);
-    $("msg").textContent = act(out.emotion, out.motion, text); // どちらの動きか表示
+    act(out.emotion, out.motion, text); // 声のエラー表示を上書きしない
     $("say").textContent = out.reply;
   } catch (err) {
     $("say").textContent = "エラー: " + err.message;
@@ -158,12 +158,14 @@ const STYLES = { happy: "嬉しそうに弾んで", angry: "少し怒って", sa
 
 async function speak(text, emotion = "normal") {
   stopVoice();
+  $("msg").textContent = "";
   const voice = load("voice2", window.voicevox ? "中部つるぎ" : "端末の声");
   if (voice === "中部つるぎ" && window.voicevox) {
     try {
       const style = { angry: 95, shy: 97, sad: 97 }[emotion] ?? 94;
       const { wav } = await window.voicevox.tts({ text, style });
       await play(Uint8Array.from(atob(wav), (x) => x.charCodeAt(0)));
+      $("msg").textContent = "声: VOICEVOX:中部つるぎ";
       return;
     } catch (err) {
       $("msg").textContent = "VOICEVOXエラー: " + String(err.message ?? err).slice(0, 150);
