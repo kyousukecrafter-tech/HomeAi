@@ -37,6 +37,7 @@ async function send() {
     const reply = data.candidates?.[0]?.content?.parts?.filter((p) => !p.thought).map((p) => p.text ?? "").join("");
     if (!reply) throw new Error("返事が空だったよ");
     $("say").textContent = reply;
+    speak(reply);
     $("text").value = "";
     history = [...contents, { role: "model", parts: [{ text: reply }] }].slice(-20);
     save("history", history);
@@ -48,3 +49,24 @@ async function send() {
 }
 $("send").onclick = send;
 $("text").onkeydown = (e) => e.key === "Enter" && !e.isComposing && send();
+
+// 読み上げ(話している間だけ main.js が口を動かす)
+function speak(text) {
+  speechSynthesis.cancel();
+  const u = new SpeechSynthesisUtterance(text);
+  u.lang = "ja-JP";
+  u.pitch = 1.2; // 声の高さ(0〜2)
+  u.rate = 1.05; // 速さ
+  u.onstart = () => (window.talking = true);
+  u.onend = u.onerror = () => (window.talking = false);
+  speechSynthesis.speak(u);
+}
+
+// 開いて最初に画面をタッチしたら挨拶
+$("c").addEventListener("pointerdown", () => {
+  const h = new Date().getHours();
+  const hello = h >= 5 && h < 11 ? "おはよう" : h >= 11 && h < 18 ? "こんにちは" : "こんばんは";
+  const text = `${hello}、${load("config", {}).call ?? "ご主人"}`;
+  $("say").textContent = text;
+  speak(text);
+}, { once: true });

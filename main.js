@@ -104,6 +104,7 @@ scene.onBeforeAnimationsObservable.add(() => {
   const now = performance.now();
   const t = now % 4000;
   model.morph.setMorphWeight("まばたき", t < 200 ? Math.sin((t / 200) * Math.PI) : 0);
+  model.morph.setMorphWeight("あ", window.talking ? Math.abs(Math.sin(now / 110)) * 0.6 : 0);
   const breath = Math.sin((now / 4000) * Math.PI * 2);
   for (const { arm, sign, angle } of arms) {
     arm.rotationQuaternion = Quaternion.RotationAxis(Vector3.Forward(), -sign * (angle - breath * 0.015));
