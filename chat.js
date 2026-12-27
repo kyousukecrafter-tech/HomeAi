@@ -24,6 +24,9 @@ async function send() {
   if (!text || $("send").disabled) return;
   $("send").disabled = true;
   $("say").textContent = "考え中…";
+  // 変換を確定させてから、すぐ入力欄を空にする
+  $("text").blur();
+  $("text").value = "";
   const contents = [...history, { role: "user", parts: [{ text }] }];
   const system = `あなたは「${c.name}」。ユーザーを「${c.call}」と呼ぶ。性格と口調: ${c.style}。日本語で、短く2〜3文で話す。現在の日時: ${new Date().toLocaleString("ja-JP")}`;
   try {
@@ -38,11 +41,11 @@ async function send() {
     if (!reply) throw new Error("返事が空だったよ");
     $("say").textContent = reply;
     speak(reply);
-    $("text").value = "";
     history = [...contents, { role: "model", parts: [{ text: reply }] }].slice(-20);
     save("history", history);
   } catch (err) {
     $("say").textContent = "エラー: " + err.message;
+    if (!$("text").value) $("text").value = text; // 打ち直さなくていいように戻す
   } finally {
     $("send").disabled = false;
   }
@@ -70,3 +73,10 @@ $("c").addEventListener("pointerdown", () => {
   $("say").textContent = text;
   speak(text);
 }, { once: true });
+
+// ×ボタン: 変換中の文字ごと消す
+$("clear").onclick = () => {
+  $("text").blur();
+  $("text").value = "";
+  setTimeout(() => $("text").focus(), 50);
+};
