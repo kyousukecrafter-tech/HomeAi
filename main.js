@@ -2,7 +2,7 @@ import { Engine } from "@babylonjs/core/Engines/engine";
 import { Scene } from "@babylonjs/core/scene";
 import { ArcRotateCamera } from "@babylonjs/core/Cameras/arcRotateCamera";
 import { HemisphericLight } from "@babylonjs/core/Lights/hemisphericLight";
-import { Vector3, Color3, Color4 } from "@babylonjs/core/Maths/math";
+import { Vector3, Color3, Color4, Quaternion } from "@babylonjs/core/Maths/math";
 import { LoadAssetContainerAsync } from "@babylonjs/core/Loading/sceneLoader";
 import "@babylonjs/core/Materials/Textures/Loaders/tgaTextureLoader";
 import "babylon-mmd/esm/Loader/pmxLoader";
@@ -23,11 +23,42 @@ new HemisphericLight("light", new Vector3(0, 1, -1), scene).intensity = 0.7;
 const runtime = new MmdRuntime(scene);
 runtime.register(scene);
 
-let model, container, last = 0;
-document.getElementById("f").onchange = async (e) => {
+let model, container, arms = [], last = 0;
+
+// 選んだZIPを端末内(IndexedDB)に記憶
+const open = () => new Promise((ok, ng) => {
+  const r = indexedDB.open("oshi", 1);
+  r.onupgradeneeded = () => r.result.createObjectStore("s");
+  r.onsuccess = () => ok(r.result);
+  r.onerror = () => ng(r.error);
+});
+const db = async (mode, run) => {
+  const d = await open();
+  return new Promise((ok, ng) => {
+    const t = d.transaction("s", mode);
+    const q = run(t.objectStore("s"));
+    t.oncomplete = () => ok(q.result);
+    t.onerror = t.onabort = () => ng(t.error);
+  });
+};
+const bone = (name) => model.runtimeBones.find((b) => b.name === name)?.linkedBone;
+
+// 腕の初期角度を測って、下ろすのに必要な回転を求める
+function measureArms() {
+  return ["左", "右"].flatMap((side) => {
+    const arm = bone(side + "腕"), elbow = bone(side + "ひじ");
+    if (!arm || !elbow) return [];
+    const v = new Vector3();
+    for (let b = elbow; b && b !== arm; b = b.getParent()) v.addInPlace(b.position);
+    const down = Math.atan2(-v.y, Math.abs(v.x));
+    return [{ arm, sign: Math.sign(v.x), angle: 1.27 - down }];
+  });
+}
+
+async function load(zip) {
   try {
     msg.textContent = "読み込み中…";
-    const reader = new ZipReader(new BlobReader(e.target.files[0]));
+    const reader = new ZipReader(new BlobReader(zip));
     const files = [];
     for (const entry of await reader.getEntries({ filenameEncoding: "shift_jis" })) {
       if (entry.directory) continue;
@@ -45,17 +76,42 @@ document.getElementById("f").onchange = async (e) => {
     });
     container.addAllToScene();
     model = runtime.createMmdModel(container.meshes[0]);
+    arms = measureArms();
     msg.textContent = "";
+    return true;
   } catch (err) {
     msg.textContent = "エラー: " + err.message;
+    return false;
+  }
+}
+
+document.getElementById("f").onchange = async (e) => {
+  const zip = e.target.files[0];
+  e.target.value = "";
+  if (!zip || !(await load(zip))) return;
+  try {
+    await db("readwrite", (s) => s.put(zip, "zip"));
+    navigator.storage?.persist?.();
+  } catch {
+    msg.textContent = "表示はできたけど、記憶に失敗したよ";
   }
 };
+db("readonly", (s) => s.get("zip")).then((zip) => zip && load(zip)).catch(() => {});
 
-// まばたき(4秒ごと)
-scene.onBeforeRenderObservable.add(() => {
-  const t = performance.now() % 4000;
-  model?.morph.setMorphWeight("まばたき", t < 200 ? Math.sin((t / 200) * Math.PI) : 0);
-});
+// まばたき・立ち姿・呼吸
+scene.onBeforeAnimationsObservable.add(() => {
+  if (!model) return;
+  const now = performance.now();
+  const t = now % 4000;
+  model.morph.setMorphWeight("まばたき", t < 200 ? Math.sin((t / 200) * Math.PI) : 0);
+  const breath = Math.sin((now / 4000) * Math.PI * 2);
+  for (const { arm, sign, angle } of arms) {
+    arm.rotationQuaternion = Quaternion.RotationAxis(Vector3.Forward(), -sign * (angle - breath * 0.015));
+  }
+  const chest = bone("上半身"), head = bone("頭");
+  if (chest) chest.rotationQuaternion = Quaternion.RotationAxis(Vector3.Right(), breath * 0.018);
+  if (head) head.rotationQuaternion = Quaternion.RotationAxis(Vector3.Right(), -breath * 0.012);
+}, undefined, true);
 // 30fps制限・画面OFF中は描画しない
 engine.runRenderLoop(() => {
   const now = performance.now();
