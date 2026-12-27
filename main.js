@@ -10,6 +10,10 @@ import "babylon-mmd/esm/Loader/pmdLoader";
 import "babylon-mmd/esm/Loader/mmdOutlineRenderer";
 import { MmdStandardMaterialBuilder } from "babylon-mmd/esm/Loader/mmdStandardMaterialBuilder";
 import { MmdRuntime } from "babylon-mmd/esm/Runtime/mmdRuntime";
+import { GetMmdWasmInstance } from "babylon-mmd/esm/Runtime/Optimized/mmdWasmInstance";
+import { MmdWasmInstanceTypeSPR } from "babylon-mmd/esm/Runtime/Optimized/InstanceType/singlePhysicsRelease";
+import { MultiPhysicsRuntime } from "babylon-mmd/esm/Runtime/Optimized/Physics/Bind/Impl/multiPhysicsRuntime";
+import { MmdBulletPhysics } from "babylon-mmd/esm/Runtime/Optimized/Physics/mmdBulletPhysics";
 import { BlobReader, BlobWriter, ZipReader } from "@zip.js/zip.js";
 
 const canvas = document.getElementById("c"), msg = document.getElementById("msg");
@@ -20,10 +24,17 @@ scene.ambientColor = new Color3(0.5, 0.5, 0.5);
 const camera = new ArcRotateCamera("cam", -Math.PI / 2, Math.PI / 2, 30, new Vector3(0, 12, 0), scene);
 camera.attachControl(canvas, true);
 new HemisphericLight("light", new Vector3(0, 1, -1), scene).intensity = 0.7;
-const runtime = new MmdRuntime(scene);
-runtime.register(scene);
+// 髪や服の揺れ(物理演算)を準備してから MMD ランタイムを作る
+let runtime;
+const ready = GetMmdWasmInstance(new MmdWasmInstanceTypeSPR()).then((wasm) => {
+  const physics = new MultiPhysicsRuntime(wasm);
+  physics.setGravity(new Vector3(0, -98, 0));
+  physics.register(scene);
+  runtime = new MmdRuntime(scene, new MmdBulletPhysics(physics));
+  runtime.register(scene);
+});
 
-let model, container, arms = [], last = 0;
+let model, container, arms = [];
 
 // 選んだZIPを端末内(IndexedDB)に記憶
 const open = () => new Promise((ok, ng) => {
@@ -58,6 +69,7 @@ function measureArms() {
 async function load(zip) {
   try {
     msg.textContent = "読み込み中…";
+    await ready;
     const reader = new ZipReader(new BlobReader(zip));
     const files = [];
     for (const entry of await reader.getEntries({ filenameEncoding: "shift_jis" })) {
@@ -114,10 +126,8 @@ scene.onBeforeAnimationsObservable.add(() => {
   if (head) head.rotationQuaternion = Quaternion.RotationAxis(Vector3.Right(), -breath * 0.012);
 }, undefined, true);
 // 30fps制限・画面OFF中は描画しない
+engine.maxFPS = 30;
 engine.runRenderLoop(() => {
-  const now = performance.now();
-  if (document.hidden || now - last < 32) return;
-  last = now;
-  scene.render();
+  if (!document.hidden) scene.render();
 });
 addEventListener("resize", () => engine.resize());
