@@ -64,7 +64,9 @@ function measureArms() {
     const v = new Vector3();
     for (let b = elbow; b && b !== arm; b = b.getParent()) v.addInPlace(b.position);
     const down = Math.atan2(-v.y, Math.abs(v.x));
-    return [{ arm, sign: Math.sign(v.x), angle: 1.27 - down }];
+    // ひじが前に曲がる回転軸
+    const axis = Vector3.Cross(v.normalizeToNew(), new Vector3(0, 0, -1)).normalize();
+    return [{ side, arm, elbow, axis, sign: Math.sign(v.x), angle: 1.27 - down }];
   });
 }
 
@@ -123,6 +125,37 @@ const FACES = {
 const MORPHS = [...new Set(Object.values(FACES).flatMap(Object.keys))];
 const weights = {};
 
+// AIが作った動き(キーフレーム)の再生。値は角度(度)で、安全な範囲に制限する
+const RANGE = {
+  nod: [-25, 35], tilt: [-25, 25], turn: [-45, 45], bow: [-10, 40], twist: [-30, 30],
+  lUp: [0, 140], lFront: [-20, 80], lElbow: [0, 130], rUp: [0, 140], rFront: [-20, 80], rElbow: [0, 130],
+};
+let motion = null;
+window.playMotion = (list) => {
+  const keys = list
+    .filter((k) => k && k.t > 0 && k.t <= 8)
+    .sort((a, b) => a.t - b.t);
+  if (keys.length) motion = { start: performance.now(), keys: [{ t: 0 }, ...keys, { t: keys.at(-1).t + 0.8 }] };
+};
+function pose(now) {
+  const out = {};
+  if (!motion) return (name) => 0;
+  const t = (now - motion.start) / 1000;
+  const i = motion.keys.findIndex((k) => k.t > t);
+  if (i < 1) {
+    motion = null;
+    return (name) => 0;
+  }
+  const a = motion.keys[i - 1], b = motion.keys[i];
+  let u = (t - a.t) / (b.t - a.t || 1);
+  u = u * u * (3 - 2 * u);
+  for (const [name, [min, max]] of Object.entries(RANGE)) {
+    const clamp = (x) => Math.min(max, Math.max(min, Number(x) || 0));
+    out[name] = ((clamp(a[name]) * (1 - u) + clamp(b[name]) * u) * Math.PI) / 180;
+  }
+  return (name) => out[name];
+}
+
 // まばたき・立ち姿・呼吸・表情
 scene.onBeforeAnimationsObservable.add(() => {
   if (!model) return;
@@ -137,12 +170,18 @@ scene.onBeforeAnimationsObservable.add(() => {
   }
   const sway = Math.sin(now / 1700), slow = Math.sin(now / 2900);
   const breath = Math.sin((now / 4000) * Math.PI * 2);
-  for (const { arm, sign, angle } of arms) {
-    arm.rotationQuaternion = Quaternion.RotationAxis(Vector3.Forward(), -sign * (angle - breath * 0.015));
+  const p = pose(now);
+  for (const { side, arm, elbow, axis, sign, angle } of arms) {
+    const k = side === "左" ? "l" : "r";
+    const lower = Quaternion.RotationAxis(Vector3.Forward(), -sign * (angle - p(k + "Up") - breath * 0.015));
+    arm.rotationQuaternion = Quaternion.RotationAxis(Vector3.Right(), p(k + "Front")).multiply(lower);
+    elbow.rotationQuaternion = Quaternion.RotationAxis(axis, p(k + "Elbow"));
   }
   const chest = bone("上半身"), head = bone("頭");
-  if (chest) chest.rotationQuaternion = Quaternion.RotationYawPitchRoll(slow * 0.04, breath * 0.018, sway * 0.025);
-  if (head) head.rotationQuaternion = Quaternion.RotationYawPitchRoll(-slow * 0.05, -breath * 0.012, -sway * 0.04);
+  if (chest) chest.rotationQuaternion = Quaternion.RotationYawPitchRoll(
+    slow * 0.04 - p("twist"), breath * 0.018 - p("bow"), sway * 0.025);
+  if (head) head.rotationQuaternion = Quaternion.RotationYawPitchRoll(
+    -slow * 0.05 - p("turn"), -breath * 0.012 - p("nod"), -sway * 0.04 - p("tilt"));
 }, undefined, true);
 // 30fps制限・画面OFF中は描画しない
 engine.maxFPS = 30;

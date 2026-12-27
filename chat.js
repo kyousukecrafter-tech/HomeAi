@@ -28,7 +28,7 @@ async function send() {
   $("text").blur();
   $("text").value = "";
   const contents = [...history, { role: "user", parts: [{ text }] }];
-  const system = `あなたは「${c.name}」。ユーザーを「${c.call}」と呼ぶ。性格と口調: ${c.style}。日本語で、短く2〜3文で話す。返事の先頭に、今の感情を [happy] [angry] [sad] [surprised] [shy] [normal] のどれか1つで必ず付ける。現在の日時: ${new Date().toLocaleString("ja-JP")}`;
+  const system = `あなたは「${c.name}」。ユーザーを「${c.call}」と呼ぶ。性格と口調: ${c.style}。日本語で、短く2〜3文で話す。返事の先頭に、今の感情を [happy] [angry] [sad] [surprised] [shy] [normal] のどれか1つで必ず付ける。返事の最後には、言葉と感情に合う体の動きを自分で考えて <motion>JSON配列</motion> で必ず付ける。各要素は {"t":秒(0より大きく8以下), 項目:角度(度)}。省いた項目は0(自然な立ち姿)。項目: nod(うなずく+) tilt(首かしげ) turn(顔の向き) bow(おじぎ+) twist(体ひねり) lUp,rUp(腕を横に上げる0〜140) lFront,rFront(腕を前に出す0〜80) lElbow,rElbow(ひじ曲げ0〜130)。要素は3〜8個で、毎回違う自然な動きにする。`+`現在の日時: ${new Date().toLocaleString("ja-JP")}`;
   try {
     const res = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/${MODEL}:generateContent`, {
       method: "POST",
@@ -39,7 +39,11 @@ async function send() {
     if (!res.ok) throw new Error(`${res.status} ${data.error?.message ?? ""}`);
     const reply = data.candidates?.[0]?.content?.parts?.filter((p) => !p.thought).map((p) => p.text ?? "").join("");
     if (!reply) throw new Error("返事が空だったよ");
-    const said = reply.replace(/\[(happy|angry|sad|surprised|shy|normal)\]/g, "").trim();
+    try {
+      const json = reply.match(/<motion>([\s\S]*?)<\/motion>/)?.[1];
+      if (json) window.playMotion(JSON.parse(json.replace(/```(json)?/g, "")));
+    } catch {} // 動きが壊れていても会話は続ける
+    const said = reply.replace(/<motion>[\s\S]*?(<\/motion>|$)/g, "").replace(/\[(happy|angry|sad|surprised|shy|normal)\]/g, "").trim();
     window.emotion = reply.match(/\[(happy|angry|sad|surprised|shy)\]/)?.[1];
     clearTimeout(window.faceTimer);
     window.faceTimer = setTimeout(() => (window.emotion = undefined), 8000);
