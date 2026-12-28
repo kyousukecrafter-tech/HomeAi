@@ -154,24 +154,32 @@ async function play(bytes) {
   window.talking = true;
   source.start();
 }
+// VOICEVOXの声とスタイル番号(感情で切り替え)
+const VV = {
+  "中部つるぎ": { normal: 94, angry: 95, shy: 97, sad: 97 },
+  "ずんだもん": { normal: 3, happy: 1, angry: 7 },
+  "四国めたん": { normal: 2, happy: 0, angry: 6 },
+  "春日部つむぎ": { normal: 8 },
+  "雨晴はう": { normal: 10 },
+};
 const STYLES = { happy: "嬉しそうに弾んで", angry: "少し怒って", sad: "しんみりと", surprised: "驚いて", shy: "照れながら", normal: "自然に" };
 
 async function speak(text, emotion = "normal") {
   stopVoice();
   $("msg").textContent = "";
   const voice = load("voice2", window.voicevox ? "中部つるぎ" : "端末の声");
-  if (voice === "中部つるぎ" && window.voicevox) {
+  if (VV[voice] && window.voicevox) {
     try {
-      const style = { angry: 95, shy: 97, sad: 97 }[emotion] ?? 94;
+      const style = VV[voice][emotion] ?? VV[voice].normal;
       const { wav } = await window.voicevox.tts({ text, style });
       await play(Uint8Array.from(atob(wav), (x) => x.charCodeAt(0)));
-      $("msg").textContent = "声: VOICEVOX:中部つるぎ";
+      $("msg").textContent = `声: VOICEVOX:${voice}`;
       return;
     } catch (err) {
       $("msg").textContent = "VOICEVOXエラー: " + String(err.message ?? err).slice(0, 150);
     }
   }
-  if (!["端末の声", "中部つるぎ"].includes(voice) && load("config", {}).key && Date.now() > ttsBlocked) {
+  if (voice !== "端末の声" && !VV[voice] && load("config", {}).key && Date.now() > ttsBlocked) {
     try {
       const parts = await api(TTS_MODEL, {
         contents: [{ role: "user", parts: [{ text, speechMetadata: { style: `友達との会話のように抑揚をつけて、${STYLES[emotion]}` } }] }],
@@ -202,11 +210,11 @@ const panel = document.createElement("details");
 panel.style.cssText = "position:fixed;top:8px;left:8px;padding:8px 12px;border:1px solid #666;border-radius:12px;background:#000c;font-size:14px";
 panel.innerHTML = "<summary>声</summary>";
 const select = document.createElement("select");
-for (const v of ["Kore", "Puck", "Zephyr", "Leda", "Aoede", "Charon", "端末の声", ...(window.voicevox ? ["中部つるぎ"] : [])]) select.add(new Option(v));
+for (const v of ["Kore", "Puck", "Zephyr", "Leda", "Aoede", "Charon", "端末の声", ...(window.voicevox ? Object.keys(VV) : [])]) select.add(new Option(v));
 select.value = load("voice2", window.voicevox ? "中部つるぎ" : "端末の声");
 select.onchange = () => (save("voice2", select.value), unlock(), speak("これくらいでどうかな？"));
 panel.append(select);
-if (window.voicevox) panel.append(" VOICEVOX:中部つるぎ");
+if (window.voicevox) panel.append(` VOICEVOX:${Object.keys(VV).join("・")}`);
 for (const [key, label, def] of [["pitch", "端末の高さ", 1.2], ["rate", "端末の速さ", 1.05]]) {
   const row = document.createElement("label");
   row.style.cssText = "display:block;border:0;padding:6px 0";
@@ -245,12 +253,33 @@ if (Recognition) {
   rec.onerror = (e) => ($("say").textContent = "マイクのエラー: " + e.error);
 }
 
-// 開いて最初にモデルをタッチしたら挨拶
-$("c").addEventListener("pointerdown", () => {
+// 開いたら挨拶
+setTimeout(() => {
   const h = new Date().getHours();
   const hello = h >= 5 && h < 11 ? "おはよう" : h >= 11 && h < 18 ? "こんにちは" : "こんばんは";
-  unlock();
   $("say").textContent = `${hello}、${load("config", {}).call ?? "ご主人"}`;
-  speak($("say").textContent);
+  if (window.voicevox) speak($("say").textContent);
   act("happy");
-}, { once: true });
+}, 4000);
+
+// ---- 触った場所への反応(AIの回数は使わない) ----
+const TOUCH = {
+  頭: ["shy", ["えへへ、なでてくれるの？", "もう少しなでてもいいよ"]],
+  顔: ["surprised", ["わっ、ほっぺ？", "顔に何かついてる？"]],
+  手: ["happy", ["手、つなぐ？", "はい、握手"]],
+  腕: ["normal", ["ん、どうしたの？", "呼んだ？"]],
+  お腹: ["surprised", ["ひゃっ、くすぐったいよ", "お腹すいたの？"]],
+  足: ["normal", ["足元に何かあった？", "立ちっぱなしでも平気だよ"]],
+  だめ: ["angry", ["こら、そこはだめ", "怒るよ？"]],
+};
+window.onTouchPart = (part) => {
+  const [emotion, lines] = TOUCH[part];
+  const line = lines[Math.floor(Math.random() * lines.length)];
+  unlock();
+  $("say").textContent = line;
+  speak(line, emotion);
+  window.emotion = emotion;
+  clearTimeout(window.faceTimer);
+  window.faceTimer = setTimeout(() => (window.emotion = undefined), 4000);
+  act(emotion);
+};

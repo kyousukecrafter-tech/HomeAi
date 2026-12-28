@@ -2,7 +2,7 @@ import { Engine } from "@babylonjs/core/Engines/engine";
 import { Scene } from "@babylonjs/core/scene";
 import { ArcRotateCamera } from "@babylonjs/core/Cameras/arcRotateCamera";
 import { HemisphericLight } from "@babylonjs/core/Lights/hemisphericLight";
-import { Vector3, Color3, Color4, Quaternion } from "@babylonjs/core/Maths/math";
+import { Vector3, Color3, Color4, Quaternion, Matrix } from "@babylonjs/core/Maths/math";
 import { LoadAssetContainerAsync } from "@babylonjs/core/Loading/sceneLoader";
 import "@babylonjs/core/Materials/Textures/Loaders/tgaTextureLoader";
 import "babylon-mmd/esm/Loader/pmxLoader";
@@ -202,3 +202,27 @@ engine.runRenderLoop(() => {
   if (!document.hidden) scene.render();
 });
 addEventListener("resize", () => engine.resize());
+
+// 触った場所を、画面上で一番近い骨から判定する
+const PARTS = {
+  頭: ["頭"], 顔: ["両目"], お腹: ["上半身"], だめ: ["上半身2", "下半身"],
+  手: ["左手首", "右手首"], 腕: ["左ひじ", "右ひじ"], 足: ["左ひざ", "右ひざ", "左足首", "右足首"],
+};
+let down;
+canvas.addEventListener("pointerdown", (e) => (down = [e.clientX, e.clientY]));
+canvas.addEventListener("pointerup", (e) => {
+  // 指を動かした時は回転操作なので無視
+  if (!model || !down || Math.hypot(e.clientX - down[0], e.clientY - down[1]) > 10) return;
+  const rect = canvas.getBoundingClientRect();
+  const view = camera.viewport.toGlobal(rect.width, rect.height);
+  let best, min = rect.height * 0.1;
+  for (const [part, names] of Object.entries(PARTS)) {
+    for (const b of model.runtimeBones.filter((b) => names.includes(b.name))) {
+      const m = b.worldMatrix;
+      const p = Vector3.Project(new Vector3(m[12], m[13], m[14]), Matrix.Identity(), scene.getTransformMatrix(), view);
+      const d = Math.hypot(p.x - (e.clientX - rect.left), p.y - (e.clientY - rect.top));
+      if (d < min) (min = d), (best = part);
+    }
+  }
+  if (best) window.onTouchPart?.(best);
+});

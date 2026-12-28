@@ -31,8 +31,10 @@ public class VoicevoxPlugin extends Plugin {
         copy("voicevox", dir);
         Synthesizer s = Synthesizer.builder(Onnxruntime.loadOnce().perform(),
                 new OpenJtalk(new File(dir, "dict").getAbsolutePath())).build();
-        try (VoiceModelFile model = new VoiceModelFile(new File(dir, "18.vvm").getAbsolutePath())) {
-            s.loadVoiceModel(model).perform();
+        for (String name : new String[] {"0.vvm", "18.vvm"}) {
+            try (VoiceModelFile model = new VoiceModelFile(new File(dir, name).getAbsolutePath())) {
+                s.loadVoiceModel(model).perform();
+            }
         }
         synth = s;
     }
