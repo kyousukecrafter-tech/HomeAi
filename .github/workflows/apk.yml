@@ -23,16 +23,21 @@ jobs:
           APP=android/app/src/main
           cp VoicevoxPlugin.java MainActivity.java $APP/java/com/kyousuke/homeai/
           GH=https://github.com
-          curl -fsSL -o /tmp/j.zip $GH/VOICEVOX/voicevox_core/releases/download/0.17.1/java_packages.zip
+          echo "download: next file"
+          curl -fsSL --retry 5 --retry-all-errors --retry-delay 10 -o /tmp/j.zip $GH/VOICEVOX/voicevox_core/releases/download/0.17.1/java_packages.zip
           unzip -q /tmp/j.zip -d /tmp/pkg
           REPO=$(dirname "$(find /tmp/pkg -type d -name jp | head -1)")
           printf "repositories { maven { url '%s' } }\ndependencies {\n implementation 'jp.hiroshiba.voicevoxcore:voicevoxcore-android:0.17.1'\n implementation 'com.google.code.gson:gson:2.11.0'\n}\n" "$REPO" >> android/app/build.gradle
           sed -i 's/minSdkVersion = .*/minSdkVersion = 26/' android/variables.gradle
-          curl -fsSL $GH/VOICEVOX/onnxruntime-builder/releases/download/voicevox_onnxruntime-1.23.2/voicevox_onnxruntime-android-arm64-1.23.2.tgz | tar xz -C /tmp/pkg
+          echo "download: next file"
+          curl -fsSL --retry 5 --retry-all-errors --retry-delay 10 $GH/VOICEVOX/onnxruntime-builder/releases/download/voicevox_onnxruntime-1.23.2/voicevox_onnxruntime-android-arm64-1.23.2.tgz | tar xz -C /tmp/pkg
           mkdir -p $APP/jniLibs/arm64-v8a $APP/assets/voicevox/dict
           find /tmp/pkg -name 'libvoicevox_onnxruntime.so*' -exec cp {} $APP/jniLibs/arm64-v8a/libvoicevox_onnxruntime.so \;
-          curl -fsSL $GH/r9y9/open_jtalk/releases/download/v1.11.1/open_jtalk_dic_utf_8-1.11.tar.gz | tar xz -C $APP/assets/voicevox/dict --strip-components=1
-          curl -fsSL -o $APP/assets/voicevox/18.vvm $GH/VOICEVOX/voicevox_vvm/raw/main/vvms/18.vvm
+          echo "download: next file"
+          curl -fsSL --retry 5 --retry-all-errors --retry-delay 10 $GH/r9y9/open_jtalk/releases/download/v1.11.1/open_jtalk_dic_utf_8-1.11.tar.gz | tar xz -C $APP/assets/voicevox/dict --strip-components=1
+          echo "download: next file"
+          curl -fsSL --retry 5 --retry-all-errors --retry-delay 10 -o $APP/assets/voicevox/18.vvm $GH/VOICEVOX/voicevox_vvm/raw/main/vvms/18.vvm
+          curl -fsSL --retry 5 --retry-all-errors --retry-delay 10 -o $APP/assets/voicevox/0.vvm $GH/VOICEVOX/voicevox_vvm/raw/main/vvms/0.vvm
       - run: cd android && ./gradlew assembleDebug
       - uses: actions/upload-artifact@v4
         with: { name: HomeAi-apk, path: android/app/build/outputs/apk/debug/app-debug.apk }
