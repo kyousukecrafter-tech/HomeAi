@@ -23,6 +23,7 @@ scene.clearColor = new Color4(0, 0, 0, 1);
 scene.ambientColor = new Color3(0.75, 0.75, 0.75);
 const camera = new ArcRotateCamera("cam", -Math.PI / 2, Math.PI / 2, 30, new Vector3(0, 12, 0), scene);
 camera.attachControl(canvas, true);
+camera.lowerAlphaLimit = camera.upperAlphaLimit = -Math.PI / 2; // 横はカメラではなくモデルを回す
 const light = new HemisphericLight("light", new Vector3(0, 1, -1), scene);
 light.intensity = 1.0; // 明るさはここで調整
 light.groundColor = new Color3(0.6, 0.6, 0.6);
@@ -37,6 +38,8 @@ const ready = GetMmdWasmInstance(new MmdWasmInstanceTypeSPR()).then((wasm) => {
 });
 
 let model, container, arms = [], bases = [];
+let userSpin = 0, swing = 0, swingSpeed = 0, lastX = null;
+window.nudge = (power) => (swingSpeed += power);
 
 // 選んだZIPを端末内(IndexedDB)に記憶
 const open = () => new Promise((ok, ng) => {
@@ -182,19 +185,22 @@ scene.onBeforeAnimationsObservable.add(() => {
     const wrist = bone(side + "手首");
     if (wrist) wrist.rotationQuaternion = Quaternion.RotationAxis(Vector3.Forward(), -sign * p(k + "Wrist"));
   }
+  // 回した勢いをばねで揺り戻す
+  swingSpeed = (swingSpeed - swing * 0.08) * 0.9;
+  swing += swingSpeed;
   const chest = bone("上半身"), head = bone("頭");
   const root = bone("全ての親"), center = bone("センター");
   const unit = (name) => p(name) * 5.73; // 度の値を移動量(値÷10)に戻す
   if (root && bases[0]) {
     root.position = bases[0].add(new Vector3(0, unit("jump"), 0));
-    root.rotationQuaternion = Quaternion.RotationAxis(Vector3.Up(), p("spin"));
+    root.rotationQuaternion = Quaternion.RotationAxis(Vector3.Up(), p("spin") + userSpin);
   }
   // センターだけ下げると足IKでひざが曲がる
   if (center && bases[1]) center.position = bases[1].add(new Vector3(unit("shift"), -unit("crouch"), 0));
   if (chest) chest.rotationQuaternion = Quaternion.RotationYawPitchRoll(
-    slow * 0.04 - p("twist"), breath * 0.018 - p("bow"), sway * 0.025 - p("side"));
+    slow * 0.04 - p("twist"), breath * 0.018 - p("bow"), sway * 0.025 - p("side") + swing);
   if (head) head.rotationQuaternion = Quaternion.RotationYawPitchRoll(
-    -slow * 0.05 - p("turn"), -breath * 0.012 - p("nod"), -sway * 0.04 - p("tilt"));
+    -slow * 0.05 - p("turn"), -breath * 0.012 - p("nod"), -sway * 0.04 - p("tilt") - swing * 0.6);
 }, undefined, true);
 // 30fps制限・画面OFF中は描画しない
 engine.maxFPS = 30;
@@ -226,3 +232,15 @@ canvas.addEventListener("pointerup", (e) => {
   }
   if (best) window.onTouchPart?.(best);
 });
+
+
+// 横スワイプでモデルを回す(髪や服が振られる)
+canvas.addEventListener("pointerdown", (e) => (lastX = e.isPrimary ? e.clientX : null));
+canvas.addEventListener("pointermove", (e) => {
+  if (lastX === null || !e.isPrimary) return;
+  const dx = e.clientX - lastX;
+  lastX = e.clientX;
+  userSpin -= dx * 0.01;
+  swingSpeed += Math.max(-0.02, Math.min(0.02, dx * 0.0006));
+});
+for (const type of ["pointerup", "pointercancel"]) canvas.addEventListener(type, () => (lastX = null));

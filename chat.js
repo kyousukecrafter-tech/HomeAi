@@ -30,9 +30,10 @@ async function api(model, body) {
 const AXES = ["nod", "tilt", "turn", "bow", "twist", "lUp", "lFront", "lElbow", "rUp", "rFront", "rElbow", "lWrist", "rWrist", "side", "spin", "crouch", "jump", "shift"];
 const schema = {
   type: "OBJECT",
-  required: ["reply", "emotion", "motion"],
+  required: ["reply", "emotion", "motion", "affection"],
   properties: {
     reply: { type: "STRING" },
+    affection: { type: "INTEGER" },
     emotion: { type: "STRING", enum: ["happy", "angry", "sad", "surprised", "shy", "normal"] },
     motion: {
       type: "ARRAY", minItems: 3, maxItems: 12,
@@ -82,21 +83,22 @@ function act(emotion, motion = [], text = "") {
   return big ? "AIの動き" : "基本の動き";
 }
 
-const rules = `話し方: 声で雑談している自然な話し言葉。最初に短い相づちや反応を入れ、基本は1〜2文。説明口調、箇条書き、絵文字、記号は使わない。毎回は質問しない。同じ言い回しを繰り返さない。
+const rules = `affection: 今の発言で好感度がどれだけ変わるか。-3〜3の整数。
+話し方: 声で雑談している自然な話し言葉。最初に短い相づちや反応を入れ、基本は1〜2文。説明口調、箇条書き、絵文字、記号は使わない。毎回は質問しない。同じ言い回しを繰り返さない。
 motion: 言葉と感情に合う体の動きをはっきり大きめに作る。t は秒(0より大きく8以下)、他は角度(度)で省略は0。nod(うなずく+) tilt(首かしげ) turn(顔の向き) bow(おじぎ+) twist(体ひねり) lUp,rUp(腕を横に上げる0〜140) lFront,rFront(腕を前に出す0〜80) lElbow,rElbow(ひじ曲げ0〜130) lWrist,rWrist(手首-50〜50) side(上体を横に傾ける) spin(全身の回転、1回転は360) crouch(しゃがむ0〜30) jump(跳ぶ0〜20) shift(左右に移動-20〜20)。`;
 
-async function send() {
-  const text = $("text").value.trim();
+async function send(event) {
+  const auto = typeof event === "string"; // 触る・回すなどの出来事
+  const text = auto ? event : $("text").value.trim();
   const c = load("config", null);
-  if (!c?.key) return settings();
+  if (!c?.key) return auto ? false : settings();
   if (!text || $("send").disabled) return;
   unlock();
   $("send").disabled = true;
   $("say").textContent = "…";
-  $("text").blur();
-  $("text").value = "";
+  if (!auto) $("text").blur(), ($("text").value = "");
   const contents = [...history, { role: "user", parts: [{ text }] }];
-  const system = `あなたは「${c.name}」。ユーザーを「${c.call}」と呼ぶ。性格と口調: ${c.style}。現在の日時: ${new Date().toLocaleString("ja-JP")}\n${rules}`;
+  const system = `あなたは「${c.name}」。ユーザーを「${c.call}」と呼ぶ。性格と口調: ${c.style}。好感度は100点中${love}(低いとよそよそしく、高いと親しげに)。現在の日時: ${new Date().toLocaleString("ja-JP")}\n${rules}`;
   try {
     const parts = await api(MODEL, {
       systemInstruction: { parts: [{ text: system }] },
@@ -106,6 +108,7 @@ async function send() {
     const out = JSON.parse(parts.map((p) => p.text ?? "").join(""));
     history = [...contents, { role: "model", parts: [{ text: out.reply }] }].slice(-20);
     save("history2", history);
+    setLove(love + Math.max(-3, Math.min(3, out.affection || 0)));
     await speak(out.reply, out.emotion); // 声の準備ができてから表情と動きを始める
     window.emotion = out.emotion;
     clearTimeout(window.faceTimer);
@@ -114,7 +117,8 @@ async function send() {
     $("say").textContent = out.reply;
   } catch (err) {
     $("say").textContent = "エラー: " + err.message;
-    if (!$("text").value) $("text").value = text;
+    if (!auto && !$("text").value) $("text").value = text;
+    return false;
   } finally {
     $("send").disabled = false;
   }
@@ -171,7 +175,7 @@ async function speak(text, emotion = "normal") {
   if (VV[voice] && window.voicevox) {
     try {
       const style = VV[voice][emotion] ?? VV[voice].normal;
-      const { wav } = await window.voicevox.tts({ text, style });
+      const wav = await synth(text, style);
       await play(Uint8Array.from(atob(wav), (x) => x.charCodeAt(0)));
       $("msg").textContent = `声: VOICEVOX:${voice}`;
       return;
@@ -262,20 +266,59 @@ setTimeout(() => {
   act("happy");
 }, 4000);
 
-// ---- 触った場所への反応(AIの回数は使わない) ----
+// ---- 好感度 ----
+let love = load("love", 20);
+const gauge = document.createElement("div");
+gauge.style.cssText = "position:fixed;top:48px;right:8px;font-size:13px;text-align:right;pointer-events:none";
+document.body.append(gauge);
+function setLove(value) {
+  const before = tier();
+  love = Math.max(0, Math.min(100, value));
+  save("love", love);
+  gauge.innerHTML = `♥ ${love}<br><meter min="0" max="100" value="${love}" style="width:80px"></meter>`;
+  if (tier() !== before) prepare();
+}
+function tier() {
+  return love >= 70 ? 2 : love >= 35 ? 1 : 0;
+}
+
+// ---- 声の作り置き(触った時にすぐ返すため) ----
+const cache = new Map();
+function synth(text, style) {
+  const key = style + text;
+  if (!cache.has(key)) {
+    const job = window.voicevox.tts({ text, style }).then((r) => r.wav);
+    job.catch(() => cache.delete(key));
+    cache.set(key, job);
+    if (cache.size > 80) cache.delete(cache.keys().next().value);
+  }
+  return cache.get(key);
+}
+
+// ---- 触った場所への反応。好感度の段階ごと(低・中・高) ----
 const TOUCH = {
-  頭: ["shy", ["えへへ、なでてくれるの？", "もう少しなでてもいいよ"]],
-  顔: ["surprised", ["わっ、ほっぺ？", "顔に何かついてる？"]],
-  手: ["happy", ["手、つなぐ？", "はい、握手"]],
-  腕: ["normal", ["ん、どうしたの？", "呼んだ？"]],
-  お腹: ["surprised", ["ひゃっ、くすぐったいよ", "お腹すいたの？"]],
-  足: ["normal", ["足元に何かあった？", "立ちっぱなしでも平気だよ"]],
-  だめ: ["angry", ["こら、そこはだめ", "怒るよ？"]],
+  頭: ["shy", ["ちょっと、急になに？", "髪が乱れるんだけど", "勝手に触らないで", "子ども扱いしてる？", "……何のつもり？"], ["ん、なでるの上手だね", "えへへ、悪くないかも", "どうしたの、急に", "髪、変じゃないかな", "少しだけなら許す"], ["もっとなでて？", "その手、すごく落ち着く", "今日も頑張ったから、ご褒美ね", "やめないで、もう少し", "ずっとこうしてたいな"]],
+  顔: ["surprised", ["近いってば", "顔はやめて", "なにかついてるの？", "じろじろ見ないで", "いきなりは驚くよ"], ["わっ、ほっぺ？", "じっと見られると照れる", "むにむにしないで", "そんなに気になる？", "びっくりした、もう"], ["ふふ、あったかい手", "そんなに見つめたいの？", "ほっぺ、好きなの？", "目、そらしちゃだめだよ", "こんな顔、他の人には見せないから"]],
+  手: ["happy", ["なに、握手？", "手がどうかした？", "まだそんな仲じゃないでしょ", "用件は？", "手、洗った？"], ["手、つなぐ？", "はい、握手", "手、大きいね", "指相撲でもする？", "冷えてない？大丈夫？"], ["離さないでね", "この手、好きだな", "このまま、つないでていい？", "約束、指切りしよ", "握ってると安心する"]],
+  腕: ["normal", ["用があるなら言って", "つつかないで", "なに？忙しいんだけど", "呼び方、他にあるでしょ", "気が散るよ"], ["呼んだ？", "ん、どうしたの？", "つんつんしないの", "何か手伝う？", "退屈してるの？"], ["かまってほしいの？", "ちゃんとここにいるよ", "腕、組んでもいい？", "寂しくなっちゃった？", "いつでも呼んでね"]],
+  お腹: ["surprised", ["ひゃっ、やめてよ", "くすぐったいってば", "失礼じゃない？", "いきなりつつかないで", "次やったら怒るよ"], ["あはは、くすぐったい", "お腹すいたの？", "そこ弱いんだって", "こら、笑っちゃうでしょ", "ご飯の話する？"], ["もう、いたずらっ子だね", "くすぐり返しちゃうよ", "ふふ、降参、降参", "甘えたい気分なの？", "一緒に何か食べよっか"]],
+  足: ["normal", ["足元に何か用？", "蹴っちゃうかもよ", "下ばかり見ないで", "踏まれたいの？", "歩きにくいんだけど"], ["どうかした？", "立ちっぱなしでも平気だよ", "靴、似合ってるかな", "つまずかないでね", "ちょっと座ろうかな"], ["一緒にお散歩したいな", "疲れたら隣に座るね", "どこまでもついていくよ", "今度、遠くに出かけようよ", "膝、貸してあげようか？冗談だよ"]],
+  だめ: ["angry", ["触らないで", "本気で怒るよ", "最低だよ、それ", "距離を考えて", "次はないからね"], ["こら、そこはだめ", "怒るよ？", "だめなものはだめ", "そういうの、よくないよ", "手を引っ込めて"], ["もう、だめだってば", "そういうのはなし", "いくら仲良しでも、そこはだめ", "困らせないで", "ちゃんと大事にしてね"]],
 };
+async function prepare() {
+  const vv = VV[load("voice2", "中部つるぎ")];
+  if (!window.voicevox || !vv) return;
+  for (const [emotion, ...tiers] of Object.values(TOUCH))
+    for (const line of tiers[tier()]) await synth(line, vv[emotion] ?? vv.normal).catch(() => {});
+}
+let lastLine = "";
 window.onTouchPart = (part) => {
-  const [emotion, lines] = TOUCH[part];
-  const line = lines[Math.floor(Math.random() * lines.length)];
+  const [emotion, ...tiers] = TOUCH[part];
+  const lines = tiers[tier()];
+  const rest = lines.filter((l) => l !== lastLine); // 同じセリフを続けない
+  const line = (lastLine = rest[Math.floor(Math.random() * rest.length)]);
   unlock();
+  window.nudge?.(0.02); // 触られた勢いで体と髪を揺らす
   $("say").textContent = line;
   speak(line, emotion);
   window.emotion = emotion;
@@ -283,3 +326,5 @@ window.onTouchPart = (part) => {
   window.faceTimer = setTimeout(() => (window.emotion = undefined), 4000);
   act(emotion);
 };
+setLove(love);
+setTimeout(prepare, 8000);
